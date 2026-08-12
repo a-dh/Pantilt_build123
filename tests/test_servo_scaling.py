@@ -75,8 +75,7 @@ def test_sg90_joint_axes_unchanged(baseline, axis, expected):
     [
         (SG90, SG90),
         (MG996R, MG996R),
-        (MG996R, SG90),  # big pan carrying a small tilt -- serves priority 1
-        (SG90, MG996R),
+        (SG90, MG996R),  # small pan carrying a big tilt
     ],
     ids=lambda s: s.name,
 )
@@ -86,7 +85,7 @@ def test_builds_at_mixed_sizes(pan, tilt):
         assert solid_volume(part) > 0, f"{name} came out empty"
 
 
-@pytest.mark.parametrize("pan,tilt", [(MG996R, SG90), (SG90, MG996R)], ids=lambda s: s.name)
+@pytest.mark.parametrize("pan,tilt", [(SG90, MG996R), (MG996R, MG996R)], ids=lambda s: s.name)
 def test_tilt_horn_concentric_with_its_own_servo(pan, tilt):
     """The tilt horn must sit on the *tilt* servo's gear cover.
 
@@ -98,7 +97,7 @@ def test_tilt_horn_concentric_with_its_own_servo(pan, tilt):
     assert hub_base_y == pytest.approx(-tilt.gear_cover_top_z, abs=1e-6)
 
 
-@pytest.mark.parametrize("pan,tilt", [(SG90, SG90), (MG996R, MG996R), (MG996R, SG90)], ids=lambda s: s.name)
+@pytest.mark.parametrize("pan,tilt", [(SG90, SG90), (MG996R, MG996R), (SG90, MG996R)], ids=lambda s: s.name)
 def test_gear_cover_sweep_stays_clear(pan, tilt):
     """CLAUDE.md: the volume swept by the pan servo's gear covers must be empty.
 
@@ -180,26 +179,6 @@ ALLOWED_OVERLAPS = {
     [
         (SG90, SG90),
         (MG996R, MG996R),
-        pytest.param(
-            MG996R,
-            SG90,
-            marks=pytest.mark.xfail(
-                strict=True,
-                reason=(
-                    "Known architectural limit: a large pan servo with a small "
-                    "tilt servo does not pack, and the conflict is in Z. The pan "
-                    "horn stack tops out at gear_cover_top_z + hub_height "
-                    "(37.45 mm on MG996R) while the small tilt servo puts the "
-                    "yoke bottom at 34.95 mm -- 2.5 mm of overlap. A big pan "
-                    "servo has a tall gear cover and a tall horn; a small tilt "
-                    "servo sits its axis low. Measured: neither a shorter "
-                    "design.yoke_length nor a shorter pan horn arm clears it, "
-                    "because the obstruction is the keying block's height, not "
-                    "its reach. Needs the tilt axis raised or the pan horn "
-                    "recessed."
-                ),
-            ),
-        ),
         (SG90, MG996R),
         (SG90, _with_long_shaft(STS3032_C036)),
     ],
@@ -285,7 +264,7 @@ def test_outermost_land_reaches_the_rim():
 
 
 def test_grooves_survive_a_servo_size_change():
-    parts = build_assembly(pan_spec=MG996R, tilt_spec=SG90)["parts"]
+    parts = build_assembly(pan_spec=MG996R, tilt_spec=MG996R)["parts"]
     assert solid_volume(parts["pan_static_bearing"]) > 0
 
 
@@ -349,11 +328,39 @@ def test_lead_in_does_not_breach_the_buildup_top():
     buildup block.
     """
     for pan in (SG90, MG996R):
-        tapered = build_assembly(pan_spec=pan)["parts"]["upper_pan_bracket"]
+        # tilt matched to pan: a tall pan with a short tilt is rejected outright.
+        tapered = build_assembly(pan_spec=pan, tilt_spec=pan)["parts"][
+            "upper_pan_bracket"
+        ]
         flat = build_assembly(
-            pan_spec=pan, design=DesignParams(gear_cover_lead_in=False)
+            pan_spec=pan,
+            tilt_spec=pan,
+            design=DesignParams(gear_cover_lead_in=False),
         )["parts"]["upper_pan_bracket"]
         assert tapered.bounding_box().max.Z == pytest.approx(
             flat.bounding_box().max.Z, abs=1e-6
         )
         assert solid_volume(tapered) > 0
+
+
+def test_yoke_adapts_to_clear_the_pan_horn_block():
+    """The yoke's -X reach is clipped only when it would foul the pan horn.
+
+    Servos of similar height keep the full payload-driven yoke_length; the two
+    only compete for space where they share a Z band.
+    """
+    for pan, tilt in ((SG90, SG90), (MG996R, MG996R), (SG90, MG996R)):
+        asm = build_assembly(pan_spec=pan, tilt_spec=tilt)
+        assert asm["yoke_length"] == pytest.approx(DesignParams().yoke_length)
+
+
+def test_impossible_yoke_clearance_is_rejected():
+    """A tall pan servo with a short tilt servo cannot be packed.
+
+    The pan horn stack rises with the pan servo while the tilt axis stays low,
+    so the yoke would have to clear the horn block and still hold the tilt horn
+    pocket -- and there is not room for both. Regression: this used to produce
+    silently interfering geometry.
+    """
+    with pytest.raises(ValueError, match="cannot both clear the pan horn block"):
+        build_assembly(pan_spec=MG996R, tilt_spec=SG90)

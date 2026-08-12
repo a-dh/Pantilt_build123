@@ -521,6 +521,42 @@ def build_assembly(
     horn_arm_neg_y = s2_gear_cover_y - tilt_horn_spec.hub_height  # -Y face of arm
 
     tb_x_max = s2_cx + tilt_horn_spec.hub_outer_radius + design.shaft_end_margin
+
+    # Adapt the yoke's -X reach so it clears the pan horn's keying block.
+    #
+    # The two only compete where they share Z. With servos of similar size the
+    # block tops out below the yoke and nothing is clipped -- yoke_length stays
+    # the payload-driven number it is meant to be. A tall pan servo with a short
+    # tilt servo brings them into the same band: the pan horn stack rises with
+    # the pan servo's gear cover and hub, while the tilt axis sits low because
+    # the tilt servo is small. Then the yoke has to stop short of the block.
+    _yoke_top_z = shaft_axis_z + yoke_h / 2
+    _yoke_bot_z = shaft_axis_z - yoke_h / 2
+    _z_overlap = min(buildup_top, _yoke_top_z) - max(buildup_bottom, _yoke_bot_z)
+    if _z_overlap > 0:
+        _x_limit = shaft_center_x + _buildup_back_y + FIT_CLEARANCE
+        _clearing_len = tb_x_max - _x_limit
+        # ...but the shaft-side plate still has to contain the tilt horn pocket.
+        _pocket_len = (
+            tilt_horn_spec.hub_outer_radius
+            + design.shaft_end_margin
+            + tilt_horn_spec.arm_length
+            + tilt_horn_spec.arm_width / 2
+            + POCKET_CLEARANCE
+        )
+        if _clearing_len < _pocket_len:
+            raise ValueError(
+                f"pan {pan_spec.name} + tilt {tilt_spec.name}: the tilt yoke "
+                f"cannot both clear the pan horn block and hold the tilt horn. "
+                f"They overlap {_z_overlap:.2f} mm in Z (block top "
+                f"{buildup_top:.2f}, yoke bottom {_yoke_bot_z:.2f}), so the yoke "
+                f"must stop at X={_x_limit:.2f}, leaving {_clearing_len:.2f} mm "
+                f"-- but the tilt horn pocket needs {_pocket_len:.2f} mm. A tall "
+                f"pan servo raises its horn stack while a short tilt servo keeps "
+                f"the tilt axis low; pair servos of more similar height."
+            )
+        yoke_len = min(yoke_len, _clearing_len)
+
     tb_x_min = tb_x_max - yoke_len
 
     # Shaft-side tilt plate: receives the servo2 horn arm in a -Y-face pocket
@@ -628,6 +664,9 @@ def build_assembly(
         "pan_rigid_joints": pan_rigid_joints,
         "tilt_rigid_joints": tilt_rigid_joints,
         "specs": {"pan": pan_spec, "tilt": tilt_spec, "design": design},
+        # Effective -X reach after any clearance clipping; equals
+        # design.yoke_length unless the pan horn block forced it shorter.
+        "yoke_length": yoke_len,
     }
 
 
