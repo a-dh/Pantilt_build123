@@ -20,13 +20,23 @@ from pantilt_build123d.servo_spec import (
     STS3032_C036,
 )
 
-# Measured from the model before parameterisation. These are the contract.
+# Measured from the model before parameterisation. These are the contract: the
+# parameterisation itself must not move any of them.
+#
+# One number has since moved by deliberate design change rather than regression.
+# The pan horn buildup used to be symmetric in Y "to contain the full
+# double-ended arm", but the horn model is single-arm and so is the pocket cut
+# from it, so the whole -Y half was solid material with nothing in it. Making it
+# asymmetric and turning the arm to -X removed 1758.477 mm3 (-13.6%) of panned
+# mass and cleared the sides the tilt yoke plates occupy.
+#
+#   upper_pan_bracket   12943.205  -> 11184.728   (pre-change value kept here)
 SG90_VOLUMES = {
     "pan_servo": 7232.772,
     "tilt_servo": 7047.055,
     "host_plate": 6422.500,
     "pan_static_bearing": 4865.978,
-    "upper_pan_bracket": 12943.205,
+    "upper_pan_bracket": 11184.728,
     "pan_horn": 431.447,
     "counter_shaft_rod": 81.996,
     "tilt_horn": 431.447,
@@ -108,21 +118,111 @@ def test_gear_cover_sweep_stays_clear(pan, tilt):
         )
 
 
+# The catalogue rear_shaft_length values are unverified estimates and are
+# currently SHORTER than the geometry requires (the shaft must cross the
+# bracket wall before it reaches the counter plate). Tests that exercise a
+# working counter-shaft therefore override it explicitly rather than pretending
+# the catalogue value fits. See test_short_rear_shaft_is_rejected.
+LONG_ENOUGH_SHAFT = 8.0
+
+
+def _with_long_shaft(spec):
+    from dataclasses import replace
+
+    return replace(spec, rear_shaft_length=LONG_ENOUGH_SHAFT)
+
+
 @pytest.mark.parametrize("tilt", [STS3032_C036, ST3215], ids=lambda s: s.name)
 def test_rear_shaft_servo_drops_the_printed_counter_shaft(tilt):
     """A servo with its own rear output makes the rod and boss unnecessary."""
-    parts = build_assembly(pan_spec=SG90, tilt_spec=tilt)["parts"]
+    parts = build_assembly(pan_spec=SG90, tilt_spec=_with_long_shaft(tilt))["parts"]
     assert "counter_shaft_rod" not in parts
     assert solid_volume(parts["tilt_yoke"]) > 0
+
+
+@pytest.mark.parametrize("tilt", [STS3032_C036, ST3215], ids=lambda s: s.name)
+def test_short_rear_shaft_is_rejected(tilt):
+    """A shaft that cannot reach past the bracket wall must fail loudly.
+
+    Regression: the rear-shaft branch originally placed the counter plate just
+    outside the servo *body*, ignoring the bracket's +Y wall. That put the plate
+    inside the wall (257 mm3 of interference) and left the shaft with no
+    clearance bore to cross it.
+    """
+    with pytest.raises(ValueError, match="bracket wall"):
+        build_assembly(pan_spec=SG90, tilt_spec=tilt)
 
 
 def test_rear_shaft_removes_printed_material():
     """The boss is real printed material; dropping it should show up."""
     with_boss = build_assembly(pan_spec=SG90, tilt_spec=STS3032)["parts"]
-    without = build_assembly(pan_spec=SG90, tilt_spec=STS3032_C036)["parts"]
+    without = build_assembly(
+        pan_spec=SG90, tilt_spec=_with_long_shaft(STS3032_C036)
+    )["parts"]
     assert solid_volume(without["upper_pan_bracket"]) < solid_volume(
         with_boss["upper_pan_bracket"]
     )
+
+
+# --- interference ------------------------------------------------------------
+
+# A servo's shaft splines are modelled as teeth standing proud of the shaft,
+# while the horn has a plain round bore -- so a correct spline fit registers as
+# overlap. That is the model, not a defect.
+ALLOWED_OVERLAPS = {
+    frozenset({"pan_servo", "pan_horn"}),
+    frozenset({"tilt_servo", "tilt_horn"}),
+}
+
+
+@pytest.mark.parametrize(
+    "pan,tilt",
+    [
+        (SG90, SG90),
+        (MG996R, MG996R),
+        pytest.param(
+            MG996R,
+            SG90,
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason=(
+                    "Known architectural limit: a large pan servo with a small "
+                    "tilt servo does not pack, and the conflict is in Z. The pan "
+                    "horn stack tops out at gear_cover_top_z + hub_height "
+                    "(37.45 mm on MG996R) while the small tilt servo puts the "
+                    "yoke bottom at 34.95 mm -- 2.5 mm of overlap. A big pan "
+                    "servo has a tall gear cover and a tall horn; a small tilt "
+                    "servo sits its axis low. Measured: neither a shorter "
+                    "design.yoke_length nor a shorter pan horn arm clears it, "
+                    "because the obstruction is the keying block's height, not "
+                    "its reach. Needs the tilt axis raised or the pan horn "
+                    "recessed."
+                ),
+            ),
+        ),
+        (SG90, MG996R),
+        (SG90, _with_long_shaft(STS3032_C036)),
+    ],
+    ids=lambda s: s.name,
+)
+def test_no_part_interference(pan, tilt):
+    """No two parts may occupy the same space at the as-built pose.
+
+    Regression: the rear-shaft counter plate used to be built 2.3 mm inside the
+    bracket wall, and nothing caught it -- the renders only looked wrong once
+    someone viewed the assembly from the correct side.
+    """
+    parts = build_assembly(pan_spec=pan, tilt_spec=tilt)["parts"]
+    names = list(parts)
+    clashes = []
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            if frozenset({a, b}) in ALLOWED_OVERLAPS:
+                continue
+            v = intersect_volume(parts[a], parts[b])
+            if v > 1e-6:
+                clashes.append(f"{a} n {b}: {v:.4f} mm3")
+    assert not clashes, "parts interfere: " + "; ".join(clashes)
 
 
 def test_bad_horn_shaft_pairing_is_rejected():

@@ -62,6 +62,18 @@ ARM_ENVELOPE_MARGIN = 1.0
 #: Overshoot on the ear-slot cavity so the -Y opening cuts cleanly.
 CAVITY_OVERSHOOT = 1.0
 
+#: Rotation of the pan horn about the pan axis, degrees. 0 points the arm +Y
+#: (the horn model's native direction); 90 points it -X.
+#:
+#: -X is the useful one. The tilt yoke's two plates straddle the tilt servo in
+#: Y, so an arm lying along Y forces the buildup block that keys it out into one
+#: plate or the other -- the shaft-side plate at -Y, or, once the arm gets long,
+#: the counter-shaft plate at +Y. Turned to -X the buildup stays narrow in Y and
+#: passes cleanly between both plates, and it extends into -X where nothing else
+#: lives. It also carries the horn retaining screw away from the tilt servo,
+#: which helps CLAUDE.md's requirement that the screw stay reachable.
+PAN_HORN_ROT_DEG = 90.0
+
 
 def gear_cover_clearance_cutter(cx, cy, z_bottom, z_top, radius, lead_in=0.0):
     """The bore keeping servo1's gear-cover swept volume empty.
@@ -196,11 +208,23 @@ def build_assembly(
     mounting_plate_on_host = mounting_plate_on_host - body_to_cut
     mounting_plate_on_host.color = Color("gray")
 
-    # Pan swivel bearing -- annular, inner bore clears the servo body
+    # Pan swivel bearing -- annular, inner bore clears the servo body.
+    #
+    # Height is not simply PLATE_T: the *rotating* ring above it sweeps 360 deg
+    # and cannot have a body-shaped slot cut in it, so it has to sit at or above
+    # the servo body's top face. The static disc is what lifts it there, acting
+    # as a spacer when the servo demands it.
+    #
+    # On an SG90 this is exactly PLATE_T and nothing changes -- but only by
+    # coincidence: its ears sit 5.00 mm below the body top and two plates give
+    # exactly 5.0 mm, i.e. zero margin. A servo whose ears sit lower relative to
+    # its body (MG996R: 9.65 mm) would otherwise have its body pass straight
+    # through the rotating ring.
     bearing_z = plate_z + PLATE_T
+    bearing_h = max(PLATE_T, pan_spec.body_height / 2 - bearing_z)
     pan_static_bearing = Cylinder(
         radius=plate_size / 2,
-        height=PLATE_T,
+        height=bearing_h,
         align=(Align.CENTER, Align.CENTER, Align.MIN),
     )
     pan_static_bearing = pan_static_bearing.move(
@@ -208,7 +232,7 @@ def build_assembly(
     )
     inner_bore = Cylinder(
         radius=pan_spec.body_width / 2 + design.bearing_bore_clearance,
-        height=PLATE_T + 0.5,
+        height=bearing_h + 0.5,
         align=(Align.CENTER, Align.CENTER, Align.MIN),
     )
     inner_bore = inner_bore.move(Location((shaft_center_x, 0, bearing_z - 0.5)))
@@ -223,7 +247,7 @@ def build_assembly(
         grooves = bearing_groove_cutter(
             shaft_center_x,
             0,
-            z_top=bearing_z + PLATE_T,
+            z_top=bearing_z + bearing_h,
             r_inner=gc_clearance_r,
             r_outer=plate_size / 2,
             depth=BEARING_GROOVE_DEPTH,
@@ -237,7 +261,7 @@ def build_assembly(
 
     # Upper thrust bearing -- the rotating ring, keyed to servo1's shaft via a
     # horn arm pocket.
-    upper_bearing_z = bearing_z + PLATE_T
+    upper_bearing_z = bearing_z + bearing_h
     upper_bearing_inner = Cylinder(
         radius=gc_clearance_r,
         height=PLATE_T,
@@ -259,7 +283,7 @@ def build_assembly(
 
     # ---- Pan horn and its buildup block -------------------------------------
     pan_horn_spec = pan_spec.horn
-    _horn = SG9ServoHorn(spec=pan_horn_spec)
+    _horn = SG9ServoHorn(spec=pan_horn_spec).rotate(Axis.Z, PAN_HORN_ROT_DEG)
     horn_arm_thickness = pan_horn_spec.arm_thickness
     horn_arm_width = pan_horn_spec.arm_width
     horn_arm_length = pan_horn_spec.arm_length
@@ -272,17 +296,32 @@ def build_assembly(
     buildup_top = gear_cover_top_z + horn_hub_height
     buildup_height = buildup_top - buildup_bottom
 
-    # Symmetric in Y so it contains the full double-ended arm envelope.
-    _buildup_half_y = horn_arm_length + horn_arm_width / 2 + ARM_ENVELOPE_MARGIN
+    # Asymmetric in Y, following the horn. The horn model is single-arm (+Y),
+    # and so is the pocket cut from this block, so a symmetric block leaves the
+    # whole -Y half as solid material with nothing in it. Dropping it lowers the
+    # panned centre of gravity (CLAUDE.md priority 1), shrinks the footprint
+    # (priority 2), and clears the side the tilt yoke plate sits on -- servo2's
+    # output points -Y, so that is exactly where the yoke needs room.
+    _buildup_fwd_y = horn_arm_length + horn_arm_width / 2 + ARM_ENVELOPE_MARGIN
+    _buildup_back_y = (
+        pan_horn_spec.hub_outer_radius + POCKET_CLEARANCE + WALL_T
+    )  # just enough to wrap the hub pocket
     buildup = Box(
+        _buildup_back_y + _buildup_fwd_y,
         design.buildup_width(pan_horn_spec),
-        2 * _buildup_half_y,
         buildup_height,
-        align=(Align.CENTER, Align.CENTER, Align.MIN),
+        align=(Align.MIN, Align.CENTER, Align.MIN),
     )
-    buildup = buildup.move(Location((shaft_center_x, 0, buildup_bottom)))
+    buildup = buildup.move(
+        Location((shaft_center_x - _buildup_fwd_y, 0, buildup_bottom))
+    )
 
-    horn_pocket = SG9ServoHornPocket(horn, clearance=POCKET_CLEARANCE, extra_depth=0.2)
+    horn_pocket = SG9ServoHornPocket(
+        SG9ServoHorn(spec=pan_horn_spec), clearance=POCKET_CLEARANCE, extra_depth=0.2
+    )
+    horn_pocket = horn_pocket.rotate(Axis.Z, PAN_HORN_ROT_DEG).move(
+        Location((shaft_center_x, 0, gear_cover_top_z))
+    )
 
     arm_screw_hole = Cylinder(
         radius=M2_CLEARANCE_R,
@@ -290,7 +329,7 @@ def build_assembly(
         align=(Align.CENTER, Align.CENTER, Align.MIN),
     )
     arm_screw_hole = arm_screw_hole.move(
-        Location((shaft_center_x, arm_screw_y, buildup_bottom - 0.5))
+        Location((shaft_center_x - arm_screw_y, 0, buildup_bottom - 0.5))
     )
 
     # Taper height: run in from the bore radius to the horn pocket radius, so the
@@ -364,17 +403,34 @@ def build_assembly(
     if has_rear_shaft:
         # The servo supplies the counter-shaft. No boss, no bore, no rod; the
         # counter plate rides straight on the servo's rear output.
-        counter_plate_y_start = s2_body_half_y + FIT_CLEARANCE
-        # The plate need not be engaged over its full thickness; a partial
-        # engagement is still a good journal. Check the engagement actually
-        # achieved against a fraction of the shaft diameter.
-        engagement = min(tilt_spec.rear_shaft_length - FIT_CLEARANCE, tilt_plate_y)
-        if engagement < MIN_PIVOT_ENGAGEMENT_RATIO * pivot_d:
+        # Dropping the boss does NOT mean dropping the hole. The rear shaft
+        # still has to cross the bracket's +Y wall, so that wall needs a
+        # clearance bore -- and the counter plate has to sit *outside* the wall,
+        # not merely outside the servo body.
+        rod_bore = Cylinder(
+            radius=pivot_d / 2 + BORE_CLEARANCE,
+            height=WALL_T + 2 * BOOLEAN_OVERSHOOT,
+            align=(Align.CENTER, Align.CENTER, Align.MIN),
+        )
+        rod_bore = rod_bore.rotate(Axis.X, -90)
+        rod_bore = rod_bore.move(
+            Location((s2_cx, b_max_y - WALL_T - BOOLEAN_OVERSHOOT, shaft_axis_z))
+        )
+
+        counter_plate_y_start = b_max_y + FIT_CLEARANCE
+        shaft_tip_y = s2_body_half_y + tilt_spec.rear_shaft_length
+        engagement = min(shaft_tip_y - counter_plate_y_start, tilt_plate_y)
+        needed = MIN_PIVOT_ENGAGEMENT_RATIO * pivot_d
+        if engagement < needed:
+            required = (b_max_y - s2_body_half_y) + FIT_CLEARANCE + needed
             raise ValueError(
-                f"{tilt_spec.name}: rear shaft engages the counter plate over "
-                f"only {engagement:.2f} mm, under the {MIN_PIVOT_ENGAGEMENT_RATIO:g}"
-                f"x{pivot_d:g} = {MIN_PIVOT_ENGAGEMENT_RATIO * pivot_d:.2f} mm minimum. "
-                f"Measure rear_shaft_length, or lengthen the shaft."
+                f"{tilt_spec.name}: the rear shaft protrudes "
+                f"{tilt_spec.rear_shaft_length:.1f} mm, which reaches the counter "
+                f"plate by only {engagement:.2f} mm -- under the "
+                f"{MIN_PIVOT_ENGAGEMENT_RATIO:g}x{pivot_d:g} = {needed:.2f} mm "
+                f"minimum. It has to cross the {WALL_T:.1f} mm bracket wall first, "
+                f"so it needs to protrude at least {required:.1f} mm. Measure the "
+                f"real shaft, or thin the bracket wall at the counter-shaft."
             )
     else:
         boss_r = COUNTER_ROD_D / 2 + WALL_T
