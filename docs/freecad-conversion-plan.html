@@ -1,0 +1,485 @@
+<title>build123d to FreeCAD</title>
+<style>
+  :root {
+    --bg:#F7F8F9; --surface:#FFFFFF; --surface-2:#EDF1F3; --surface-3:#E4EAEE;
+    --ink:#16202A; --ink-2:#485865; --ink-3:#788794;
+    --rule:#DBE2E7; --rule-strong:#C2CDD4;
+    --accent:#16697A; --accent-soft:#DBEAEE; --accent-line:#8FBDC7;
+    --ok:#2F6E4A; --ok-soft:#DEEBE2;
+    --warn:#87590F; --warn-soft:#F2E8D4;
+    --risk:#9A3E2B; --risk-soft:#F4E0DB;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", "IBM Plex Mono", Menlo, Consolas, monospace;
+    --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg:#0F151A; --surface:#151D24; --surface-2:#1C262E; --surface-3:#243039;
+      --ink:#E3EAEF; --ink-2:#A2B1BC; --ink-3:#72838E;
+      --rule:#28343D; --rule-strong:#3A4954;
+      --accent:#5FBCCC; --accent-soft:#153037; --accent-line:#2F5F6A;
+      --ok:#71C191; --ok-soft:#182E20;
+      --warn:#D5A45A; --warn-soft:#302516;
+      --risk:#E08D75; --risk-soft:#331F1A;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg:#0F151A; --surface:#151D24; --surface-2:#1C262E; --surface-3:#243039;
+    --ink:#E3EAEF; --ink-2:#A2B1BC; --ink-3:#72838E;
+    --rule:#28343D; --rule-strong:#3A4954;
+    --accent:#5FBCCC; --accent-soft:#153037; --accent-line:#2F5F6A;
+    --ok:#71C191; --ok-soft:#182E20;
+    --warn:#D5A45A; --warn-soft:#302516;
+    --risk:#E08D75; --risk-soft:#331F1A;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.65;
+    margin: 0;
+    padding: 0 24px 96px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 60rem; margin: 0 auto; }
+  .col { max-width: 44rem; }
+
+  /* ---------- masthead ---------- */
+  header.masthead {
+    display: flex; flex-direction: column; gap: 18px;
+    padding: 56px 0 28px;
+    border-bottom: 2px solid var(--ink);
+  }
+  .kicker {
+    font-family: var(--mono); font-size: .72rem; letter-spacing: .14em;
+    text-transform: uppercase; color: var(--ink-3);
+  }
+  h1 {
+    font-family: var(--mono); font-weight: 600;
+    font-size: clamp(1.9rem, 5vw, 2.9rem); line-height: 1.1;
+    letter-spacing: -.02em; margin: 0; text-wrap: balance;
+  }
+  h1 .arrow { color: var(--accent); font-weight: 400; }
+  .standfirst {
+    font-size: 1.06rem; color: var(--ink-2); max-width: 42rem; margin: 0;
+  }
+  .standfirst strong { color: var(--ink); font-weight: 600; }
+
+  .decisions {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 1px; background: var(--rule);
+    border: 1px solid var(--rule); margin-top: 6px;
+  }
+  .decision { background: var(--surface); padding: 14px 16px; display: flex; flex-direction: column; gap: 5px; }
+  .decision dt {
+    font-family: var(--mono); font-size: .68rem; letter-spacing: .12em;
+    text-transform: uppercase; color: var(--ink-3);
+  }
+  .decision dd { margin: 0; font-size: .92rem; line-height: 1.45; color: var(--ink); }
+
+  /* ---------- sections ---------- */
+  section { padding-top: 52px; }
+  h2 {
+    font-family: var(--mono); font-weight: 600; font-size: 1.3rem;
+    letter-spacing: -.01em; margin: 0 0 6px; text-wrap: balance;
+    display: flex; align-items: baseline; gap: 14px;
+  }
+  h2 .num {
+    font-size: .78rem; color: var(--accent); letter-spacing: .08em;
+    font-weight: 500; flex: none; padding-top: 2px;
+  }
+  h3 {
+    font-family: var(--mono); font-weight: 600; font-size: 1rem;
+    margin: 34px 0 8px; color: var(--ink); text-wrap: balance;
+  }
+  .dek { color: var(--ink-2); margin: 0 0 20px; max-width: 44rem; }
+  p { margin: 0 0 16px; max-width: 44rem; }
+  ul, ol { max-width: 44rem; padding-left: 1.15rem; margin: 0 0 16px; }
+  li { margin-bottom: 7px; }
+  li::marker { color: var(--ink-3); }
+  a { color: var(--accent); text-underline-offset: 2px; }
+  a:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+  code {
+    font-family: var(--mono); font-size: .855em;
+    background: var(--surface-2); border: 1px solid var(--rule);
+    padding: .08em .34em; border-radius: 3px; white-space: nowrap;
+  }
+  pre {
+    font-family: var(--mono); font-size: .82rem; line-height: 1.6;
+    background: var(--surface-2); border: 1px solid var(--rule);
+    padding: 16px 18px; overflow-x: auto; margin: 0 0 20px;
+    border-left: 3px solid var(--accent-line);
+  }
+  pre code { background: none; border: 0; padding: 0; white-space: pre; font-size: 1em; }
+
+  /* ---------- tables ---------- */
+  .tw { overflow-x: auto; margin: 0 0 22px; border: 1px solid var(--rule); background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; font-size: .875rem; }
+  th, td { text-align: left; padding: 9px 14px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  thead th {
+    font-family: var(--mono); font-size: .68rem; letter-spacing: .11em;
+    text-transform: uppercase; color: var(--ink-3); font-weight: 500;
+    border-bottom: 1px solid var(--rule-strong); white-space: nowrap;
+    background: var(--surface-2);
+  }
+  tbody tr:last-child td { border-bottom: 0; }
+  td.num, th.num { font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td code { white-space: nowrap; }
+
+  /* ---------- chips ---------- */
+  .chip {
+    display: inline-block; font-family: var(--mono); font-size: .68rem;
+    letter-spacing: .07em; text-transform: uppercase; font-weight: 600;
+    padding: 2px 7px; border-radius: 2px; white-space: nowrap;
+  }
+  .chip.ok   { color: var(--ok);   background: var(--ok-soft);   border: 1px solid color-mix(in srgb, var(--ok) 32%, transparent); }
+  .chip.warn { color: var(--warn); background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 32%, transparent); }
+  .chip.risk { color: var(--risk); background: var(--risk-soft); border: 1px solid color-mix(in srgb, var(--risk) 32%, transparent); }
+  .chip.info { color: var(--accent); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent); }
+
+  /* ---------- callouts ---------- */
+  .note {
+    border: 1px solid var(--rule); border-left: 3px solid var(--accent);
+    background: var(--surface); padding: 16px 18px; margin: 0 0 22px; max-width: 44rem;
+  }
+  .note.risk { border-left-color: var(--risk); }
+  .note.warn { border-left-color: var(--warn); }
+  .note p:last-child { margin-bottom: 0; }
+  .note .label {
+    font-family: var(--mono); font-size: .68rem; letter-spacing: .12em;
+    text-transform: uppercase; color: var(--ink-3); display: block; margin-bottom: 7px;
+  }
+  .note.risk .label { color: var(--risk); }
+  .note.warn .label { color: var(--warn); }
+
+  /* ---------- phases ---------- */
+  .phases { display: flex; flex-direction: column; gap: 1px; background: var(--rule); border: 1px solid var(--rule); margin-bottom: 22px; }
+  .phase { background: var(--surface); padding: 18px 20px; display: grid; grid-template-columns: 4.4rem 1fr; gap: 4px 18px; }
+  .phase .pid {
+    font-family: var(--mono); font-size: .72rem; letter-spacing: .1em; text-transform: uppercase;
+    color: var(--accent); font-weight: 600; padding-top: 4px; grid-row: span 2;
+  }
+  .phase h3 { margin: 0; font-size: .98rem; }
+  .phase .body { color: var(--ink-2); font-size: .92rem; }
+  .phase .body p { margin: 0 0 10px; max-width: none; }
+  .phase .body p:last-child { margin-bottom: 0; }
+  .phase .accept {
+    font-family: var(--mono); font-size: .78rem; color: var(--ink);
+    background: var(--surface-2); border: 1px solid var(--rule);
+    padding: 7px 11px; margin-top: 10px; display: block;
+  }
+  .phase.optional .pid { color: var(--ink-3); }
+
+  hr.div { border: 0; border-top: 1px solid var(--rule); margin: 0; }
+
+  footer {
+    margin-top: 64px; padding-top: 22px; border-top: 1px solid var(--rule);
+    font-family: var(--mono); font-size: .76rem; color: var(--ink-3);
+  }
+
+  @media (max-width: 620px) {
+    body { padding: 0 16px 64px; font-size: 15.5px; }
+    header.masthead { padding-top: 36px; }
+    .phase { grid-template-columns: 1fr; }
+    .phase .pid { grid-row: auto; padding-top: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { animation: none !important; transition: none !important; }
+  }
+</style>
+
+<div class="wrap">
+
+<header class="masthead">
+  <div class="kicker">Pan-tilt · migration plan</div>
+  <h1>build123d <span class="arrow">→</span> FreeCAD</h1>
+  <p class="standfirst">Generate <code>pantilt.FCStd</code> — a <strong>parametric</strong> FreeCAD 1.1 document with a Spreadsheet-driven feature tree and Assembly-workbench pan/tilt joints — from the build123d model, which stays the master.</p>
+  <dl class="decisions">
+    <div class="decision"><dt>Model form</dt><dd>Scripted parametric FCStd: <code>Part</code> primitives and booleans, dimensions bound to a <code>Spreadsheet</code></dd></div>
+    <div class="decision"><dt>Source of truth</dt><dd>build123d remains master; the FCStd is a generated companion</dd></div>
+    <div class="decision"><dt>Kinematics</dt><dd>Assembly WB <code>Revolute</code> joints for pan and tilt</dd></div>
+  </dl>
+</header>
+
+<section>
+  <h2><span class="num">01</span> Reconnaissance</h2>
+  <p class="dek">Everything below was executed against this machine before planning — none of it is assumed.</p>
+
+  <div class="tw">
+    <table>
+      <thead><tr><th>Check</th><th>Result</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td>FreeCAD version</td><td class="num">1.1.1 (snap rev 2337), Python 3.12.3</td><td><span class="chip ok">confirmed</span></td></tr>
+        <tr><td>Headless scripting</td><td><code>snap run freecad.cmd /abs/script.py</code></td><td><span class="chip ok">works</span></td></tr>
+        <tr><td>Spreadsheet expressions, headless</td><td>Propagate on param change — <code>wall_t</code> 2.5→3.0 updated bound dims</td><td><span class="chip ok">works</span></td></tr>
+        <tr><td>Polygon face + extrude (horn arm)</td><td><code>makePolygon</code> → <code>Face</code> → <code>extrude</code></td><td><span class="chip ok">works</span></td></tr>
+        <tr><td>STEP import</td><td><code>Part.insert</code>; <code>ImportGui</code> is GUI-only</td><td><span class="chip ok">works</span></td></tr>
+        <tr><td>Assembly joints, headless</td><td>With a PySide/pivy shim; MbD solver returned <code>SOLVE OK</code></td><td><span class="chip ok">works</span></td></tr>
+        <tr><td>Colours, headless</td><td><code>GuiUp == 0</code>, <code>ViewObject is None</code>, no <code>GuiDocument.xml</code> in the saved file</td><td><span class="chip risk">blocked</span></td></tr>
+        <tr><td>Snap confinement</td><td>Hidden dirs unreadable — nothing under <code>~/.claude/…</code>; output paths must be visible</td><td><span class="chip warn">constraint</span></td></tr>
+        <tr><td>Python split</td><td>venv 3.14.4 vs FreeCAD 3.12.3 — cannot share a process</td><td><span class="chip warn">constraint</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Why this port is tractable</h3>
+  <p>The model is <strong>100% primitives and booleans</strong> — <code>Box</code>, <code>Cylinder</code>, one extruded trapezoid, and unions/cuts. No fillets, chamfers, lofts, or sweeps. Every build123d feature has a direct <code>Part::Box</code> / <code>Part::Cylinder</code> / <code>Part::Cut</code> / <code>Part::MultiFuse</code> counterpart. There is nothing in the model the Part workbench cannot express natively.</p>
+</section>
+
+<section>
+  <h2><span class="num">02</span> The one real blocker</h2>
+  <p class="dek">Query-derived dimensions.</p>
+  <p><code>pan_tilt_assembly.py</code> derives many dimensions by <em>interrogating geometry</em> — e.g. <code>servo1.faces().filter_by(Axis.Z).sort_by(Axis.Z)[-1].center().Z</code>. A FreeCAD expression cannot run a face query, so each of these needs a closed form before the tree can be parametric.</p>
+  <p>This is the prerequisite work, and it is worth doing regardless: it makes the build123d model's dimension chain explicit instead of emergent.</p>
+
+  <div class="tw">
+    <table>
+      <thead><tr><th>Current derivation</th><th class="num">Value</th><th>Closed form</th></tr></thead>
+      <tbody>
+        <tr><td><code>top_of_mount_face.center().Z</code> → <code>plate_z</code></td><td class="num">6.5</td><td><code>-servo_height/2 + ear_height_pos + ear_thickness/2</code></td></tr>
+        <tr><td><code>servo1.bounding_box().diagonal</code> → <code>plate_size</code></td><td class="num">53.226</td><td>Promote to an explicit parameter — see below</td></tr>
+        <tr><td><code>ub_top_z</code> / <code>s2_bot_z</code> (servo2 snap)</td><td class="num">14.0</td><td><code>plate_z + 2.5 + 2.5 + 2.5</code></td></tr>
+        <tr><td><code>s2_bb</code> centre X → <code>s2_cx</code></td><td class="num">20.2</td><td><code>shaft_center_x + gear_cover_clearance_radius + 0.2 + servo_width/2</code></td></tr>
+        <tr><td><code>shaft_axis_z</code></td><td class="num">30.0</td><td><code>s2_bb.min.Z + shaft_center_x + servo_length/2</code></td></tr>
+        <tr><td><code>servo2_gear_cover_top_y</code></td><td class="num">−16.5</td><td>already closed form</td></tr>
+        <tr><td><code>top_of_shaft</code> &nbsp;<span class="chip info">line 27</span></td><td class="num">—</td><td>dead code — assigned, never read. Delete.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="note warn">
+    <span class="label">Design smell found while measuring</span>
+    <p><code>plate_size</code> is the bounding-box diagonal of the <em>whole servo</em> — which includes the decorative 3-conductor cable stub added in <code>4ef2816</code>:</p>
+    <pre><code>with cable stub      bbox (40, 12, 33)   diagonal = 53.226
+cable_stub_length=0  bbox (38, 12, 33)   diagonal = 51.740</code></pre>
+    <p>A cosmetic cable model is inflating the host plate <strong>and both bearing discs</strong> by 1.49 mm of diameter, working against <code>CLAUDE.md</code> priority #2 (X/Y compactness) — and it will drift again every time the servo model gains a detail. Make <code>plate_size</code> explicit in Phase 0, seeded at 53.226 so the port stays a provable no-op, then tune it deliberately as its own change.</p>
+  </div>
+</section>
+
+<section>
+  <h2><span class="num">03</span> Target layout</h2>
+<pre><code>src/pantilt_build123d/
+  params.py                 NEW   single source of truth: base + derived params
+  sg9_servo.py              edit  read from params.py
+  sg9_servo_horn.py         edit  read from params.py
+  pan_tilt_assembly.py      edit  read from params.py; drop face-query derivations
+  freecad/                  NEW   the generator (runs under FreeCAD's python)
+    __init__.py
+    shim.py                       stub PySide/pivy so JointObject imports headless
+    doc.py                        Spreadsheet + primitive/placement helpers
+    parts.py                      per-part feature trees
+    assembly.py                   Assembly object + grounded/pan/tilt joints
+export_freecad.py           NEW   entry point
+tests/test_freecad_parity.py NEW  verification harness</code></pre>
+  <p><code>params.py</code> must stay <strong>dependency-free</strong> — plain floats and arithmetic, no <code>build123d</code> import — so FreeCAD's 3.12 interpreter can import it directly. That is what keeps the two models from drifting.</p>
+</section>
+
+<section>
+  <h2><span class="num">04</span> Placement mapping</h2>
+  <p class="dek">build123d builds a shape in a local frame, then applies <code>rotate</code> ∘ <code>move</code>. FreeCAD's <code>Placement</code> maps local <code>v → R·v + Base</code>. These compose identically, so the mapping is mechanical.</p>
+
+  <div class="tw">
+    <table>
+      <thead><tr><th>build123d</th><th>FreeCAD <code>Placement.Base</code></th></tr></thead>
+      <tbody>
+        <tr><td><code>Box(L,W,H)</code> at <code>(x,y,z)</code> — default all-CENTER</td><td class="num">(x−L/2, y−W/2, z−H/2)</td></tr>
+        <tr><td><code>Box(…, align=(CENTER,CENTER,MIN))</code></td><td class="num">(x−L/2, y−W/2, z)</td></tr>
+        <tr><td><code>Box(…, align=(MIN,MIN,CENTER))</code></td><td class="num">(x, y, z−H/2)</td></tr>
+        <tr><td><code>Cylinder(r,h, align=(CENTER,CENTER,MIN))</code></td><td class="num">(x, y, z) — direct</td></tr>
+        <tr><td><code>Cylinder(r,h)</code> — default CENTER</td><td class="num">(x, y, z−H/2)</td></tr>
+        <tr><td><code>.rotate(Axis.X, -90)</code> then <code>.move(p)</code></td><td><code>Placement(p, Rotation(Vector(1,0,0), -90))</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>The <code>−L/2</code> style offsets must themselves be <strong>expressions</strong>, not baked numbers, or the tree stops being parametric the moment a param changes.</p>
+</section>
+
+<section>
+  <h2><span class="num">05</span> The Assembly-joint shim</h2>
+  <p><code>JointObject.py</code> is importable headless once its GUI-only module imports are stubbed. The snap's console <code>PySide6</code> is <strong>ABI-broken</strong> (<code>undefined symbol: _ZN14QObjectPrivateC2E…</code>), so the stub must be forced into <code>sys.modules</code> <em>unconditionally</em> — a <code>try: import PySide</code> guard silently succeeds and then fails deeper. Stub <code>PySide</code>, <code>PySide.QtCore</code> (needs <code>QT_TRANSLATE_NOOP</code>, <code>QObject</code>), <code>PySide.QtGui</code>, <code>PySide.QtWidgets</code>, <code>pivy.coin</code>, <code>SoSwitchMarker</code>.</p>
+  <p><code>JointObject.Joint</code> itself — the data-side proxy — is GUI-free in its logic. Only <code>ViewProviderJoint</code> and the task panels need Qt, and neither is touched when creating a joint programmatically.</p>
+
+  <h3>Pin the axes; don't trust face names</h3>
+  <p>Setting <code>Reference1 = (obj, ["Face6"])</code> and letting FreeCAD derive the placement is the standard <strong>topological naming</strong> trap: <code>Face6</code> of <code>upper_pan_bracket</code> will mean something else the moment the boolean tree changes. Verified alternative:</p>
+<pre><code>j.Reference1 = (part_a, ["Face6"])   # still needed: tells the solver what is joined
+j.Reference2 = (part_b, ["Face3"])
+j.Detach1 = j.Detach2 = True         # stop FreeCAD recomputing the placement
+j.Placement1 = &lt;axis frame in part_a's local coords&gt;
+j.Placement2 = &lt;axis frame in part_b's local coords&gt;</code></pre>
+  <p>With <code>Detach</code> set, the pinned placements survive <code>asm.solve()</code> and the face names become non-load-bearing. Placements are <strong>local</strong> to each referenced object, so compute <code>inverse(part.Placement) * world_axis_placement</code>.</p>
+
+  <h3>Joint frames, from the live model</h3>
+<pre><code>pan_joint    position (5, 0, 21.5)        orientation (0, 0, 0)     axis +Z
+tilt_joint   position (20.2, -21.5, 30)   orientation (-90, 0, 0)   axis +Y</code></pre>
+  <p>A −90° rotation about X maps local +Z → world +Y, matching the tilt axis. Ground <code>pan_servo</code> with a <code>GroundedJoint</code> so the solver has a fixed base.</p>
+
+  <div class="note risk">
+    <span class="label">Caveat</span>
+    <p><code>EnableAngle</code> does not exist on a 1.1 <code>Revolute</code> joint — these are free-dragging joints, not scripted actuators. Driving a pose from a script means writing part <code>Placement</code>s directly. Note this in the README so the FCStd isn't mistaken for a replacement for <code>animate_joints.py</code>.</p>
+  </div>
+</section>
+
+<section>
+  <h2><span class="num">06</span> Phases</h2>
+
+  <div class="phases">
+    <div class="phase">
+      <div class="pid">Phase 0</div>
+      <h3>Extract the parameter model</h3>
+      <div class="body">
+        <p>build123d side, prerequisite. Create <code>params.py</code>; replace every query-derived dimension from §02 with its closed form; promote <code>plate_size</code>; delete the dead <code>top_of_shaft</code>.</p>
+        <span class="accept">Accept: every part's volume, bbox and centre of mass bit-identical to §07 — a provable no-op.</span>
+      </div>
+    </div>
+
+    <div class="phase">
+      <div class="pid">Phase 1</div>
+      <h3>Document scaffolding</h3>
+      <div class="body">
+        <p><code>Params</code> spreadsheet with an alias per base parameter; helpers for expression-bound boxes and cylinders and for the §04 placement offsets.</p>
+        <span class="accept">Accept: a two-primitive throwaway doc round-trips a param change.</span>
+      </div>
+    </div>
+
+    <div class="phase">
+      <div class="pid">Phase 2</div>
+      <h3>Port the parts</h3>
+      <div class="body">
+        <p>Ascending complexity, each verified against §07 before moving on. Group each part's cutters into one <code>Part::MultiFuse</code> before a single <code>Part::Cut</code>, so the tree reads as <em>solid − cutters</em> rather than a chain of nested cuts.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="tw">
+    <table>
+      <thead><tr><th>Part</th><th class="num">Features</th><th>Notes</th></tr></thead>
+      <tbody>
+        <tr><td><code>counter_shaft_rod</code></td><td class="num">1</td><td>trivial</td></tr>
+        <tr><td><code>host_plate</code></td><td class="num">2</td><td>Box − servo body</td></tr>
+        <tr><td><code>pan_static_bearing</code></td><td class="num">3</td><td>Cylinder − bore − servo body</td></tr>
+        <tr><td><code>sg9_servo_horn</code></td><td class="num">~9</td><td>trapezoid needs <code>Part.Face</code>; hub + arm + cap − 3 bores − 3 holes</td></tr>
+        <tr><td><code>SG9ServoHornPocket</code></td><td class="num">~4</td><td>same profile, clearance-offset</td></tr>
+        <tr><td><code>tilt_yoke</code></td><td class="num">~6</td><td>3 boxes − horn pocket − rod bore</td></tr>
+        <tr><td><code>sg9_servo</code></td><td class="num">~35</td><td>mostly the 25 spline teeth — see below</td></tr>
+        <tr><td><code>upper_pan_bracket</code></td><td class="num">~14</td><td>the hard one: bearing + buildup + bracket + boss, five cutters</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="note">
+    <span class="label">Simplify the servo splines</span>
+    <p>25 fused cylinders is a slow recompute for detail that is invisible at assembly scale and irrelevant to every printed part. Model the shaft as a plain cylinder in the FreeCAD doc and record the deviation.</p>
+  </div>
+
+  <div class="phases">
+    <div class="phase">
+      <div class="pid">Phase 3</div>
+      <h3>Assembly and joints</h3>
+      <div class="body">
+        <p>Assembly object, all parts added, <code>pan_servo</code> grounded, pan and tilt revolute joints with pinned placements per §05.</p>
+        <span class="accept">Accept: <code>asm.solve()</code> succeeds and no part moves from its as-built position.</span>
+      </div>
+    </div>
+
+    <div class="phase optional">
+      <div class="pid">Phase 4 <span class="chip warn">optional</span></div>
+      <h3>Colours — scoped spike, may be dropped</h3>
+      <div class="body">
+        <p>Headless output is uniformly grey. Three options: <strong>(1)</strong> post-process the <code>.FCStd</code> zip to inject a hand-built <code>GuiDocument.xml</code> — deterministic and headless, but hand-writing FreeCAD-internal view-provider XML is fragile across versions; <strong>(2)</strong> a small macro run under <code>snap run freecad</code> — reliable, but needs a display; <strong>(3)</strong> colour by hand once, in the GUI.</p>
+        <p>Time-box option 1 to a short spike, fall back to 3. Colour is cosmetic and must not block Phases 0–3.</p>
+      </div>
+    </div>
+
+    <div class="phase">
+      <div class="pid">Phase 5</div>
+      <h3>Parity harness</h3>
+      <div class="body">
+        <p><code>tests/test_freecad_parity.py</code>. Because the two Pythons cannot share a process, use a <strong>JSON handoff</strong>: the build123d side dumps per-part metrics, the FreeCAD script dumps its own, and the test compares them.</p>
+      </div>
+    </div>
+
+    <div class="phase">
+      <div class="pid">Phase 6</div>
+      <h3>Wire-up</h3>
+      <div class="body">
+        <p><code>export_freecad.py</code>, a README section, and <code>.gitignore</code> for <code>*.FCStd</code> — regenerable, consistent with how STEP/3MF/STL are treated today. Document the snap's hidden-directory restriction on output paths.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="note risk">
+    <span class="label">Gotcha the harness must handle</span>
+    <p><code>Part.volume</code> returns <strong>0</strong> for the <code>SG9Servo</code> and <code>SG9ServoHorn</code> subclasses even though the wrapped shape is a valid solid with real volume — verified: <code>SG9Servo.volume == 0</code> but <code>sum(s.volume for s in p.solids()) == 7232.772</code>. Use <code>sum(s.volume for s in part.solids())</code>.</p>
+  </div>
+</section>
+
+<section>
+  <h2><span class="num">07</span> Acceptance criteria</h2>
+  <p class="dek">Live build123d values the port must reproduce. Tolerance: volume and centre of mass within 1e−6 relative, bbox within 1e−9 — both sides are OCCT, so agreement should be near-exact; boolean ordering may perturb the last digits.</p>
+
+  <div class="tw">
+    <table>
+      <thead><tr><th>Part</th><th class="num">Volume mm³</th><th class="num">bbox min</th><th class="num">bbox max</th></tr></thead>
+      <tbody>
+        <tr><td><code>pan_servo</code></td><td class="num">7232.772 †</td><td class="num">(−19.00, −6.00, −11.50)</td><td class="num">(21.00, 6.00, 21.50)</td></tr>
+        <tr><td><code>tilt_servo</code></td><td class="num">7047.055 †</td><td class="num">(14.20, −21.50, 14.00)</td><td class="num">(26.20, 11.50, 46.00)</td></tr>
+        <tr><td><code>host_plate</code></td><td class="num">6422.500</td><td class="num">(−21.61, −26.61, 6.50)</td><td class="num">(31.61, 26.61, 9.00)</td></tr>
+        <tr><td><code>pan_static_bearing</code></td><td class="num">4865.978</td><td class="num">(−21.61, −26.61, 9.00)</td><td class="num">(31.61, 26.61, 11.50)</td></tr>
+        <tr><td><code>upper_pan_bracket</code></td><td class="num">12943.205</td><td class="num">(−21.61, −26.61, 11.50)</td><td class="num">(31.61, 26.61, 42.50)</td></tr>
+        <tr><td><code>pan_horn</code></td><td class="num">431.447 †</td><td class="num">(1.00, −4.00, 16.50)</td><td class="num">(9.00, 19.00, 24.00)</td></tr>
+        <tr><td><code>counter_shaft_rod</code></td><td class="num">81.996</td><td class="num">(18.70, 11.60, 28.50)</td><td class="num">(21.70, 23.20, 31.50)</td></tr>
+        <tr><td><code>tilt_horn</code></td><td class="num">431.447 †</td><td class="num">(1.20, −24.00, 26.00)</td><td class="num">(24.20, −16.50, 34.00)</td></tr>
+        <tr><td><code>tilt_yoke</code></td><td class="num">5490.387</td><td class="num">(−14.80, −24.00, 25.00)</td><td class="num">(25.20, 22.70, 35.00)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>† via <code>sum(s.solids())</code>. Servo volumes will <strong>not</strong> match if the spline simplification is taken — record the expected delta instead of asserting equality.</p>
+  <p>The four printed parts — <code>host_plate</code>, <code>pan_static_bearing</code>, <code>upper_pan_bracket</code>, <code>tilt_yoke</code> — are the ones that must match exactly. The servos and horns are bought parts; their <em>placement</em> matters, their internal detail does not.</p>
+</section>
+
+<section>
+  <h2><span class="num">08</span> Risks</h2>
+  <div class="tw">
+    <table>
+      <thead><tr><th>Risk</th><th>Severity</th><th>Mitigation</th></tr></thead>
+      <tbody>
+        <tr><td><strong>Model drift</strong> — FreeCAD tree silently diverges from build123d</td><td><span class="chip risk">high</span></td><td>Shared dependency-free <code>params.py</code>; parity harness in CI</td></tr>
+        <tr><td><strong>PySide shim unsupported</strong> — depends on <code>JointObject</code> internals and a snap ABI bug</td><td><span class="chip warn">medium</span></td><td>Isolate in one <code>shim.py</code>; parity test fails loudly on FreeCAD upgrade</td></tr>
+        <tr><td><strong>Two Pythons</strong> — 3.14.4 vs 3.12.3</td><td><span class="chip warn">medium</span></td><td>JSON handoff; keep <code>params.py</code> import-clean</td></tr>
+        <tr><td><strong>Generated vs hand-edited FCStd</strong> — regeneration destroys GUI edits</td><td><span class="chip warn">medium</span></td><td>See §09</td></tr>
+        <tr><td>Colours need a GUI</td><td><span class="chip ok">low</span></td><td>Phase 4 is optional and isolated</td></tr>
+        <tr><td>Topological naming in joint references</td><td><span class="chip ok">low</span></td><td>Pinned <code>Placement1/2</code> with <code>Detach</code> — verified</td></tr>
+        <tr><td>25-tooth spline recompute cost</td><td><span class="chip ok">low</span></td><td>Simplify; record the deviation</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <h2><span class="num">09</span> A tension worth deciding now</h2>
+  <p>You want a parametric FreeCAD document you can <em>edit</em>, but build123d is master — so regenerating overwrites anything done in the GUI.</p>
+  <p><strong>Recommended resolution: treat the FCStd as read-mostly, with the Spreadsheet as the sanctioned edit surface.</strong> Explore dimension changes by editing <code>Params</code> in FreeCAD and recomputing; when a change is confirmed, port that number back to <code>params.py</code> and regenerate. Feature-tree edits in the GUI are throwaway by construction.</p>
+  <p>If that friction proves annoying, the natural follow-on is a <code>--params-from-fcstd</code> reverse step that reads the Spreadsheet back into <code>params.py</code> — worth building only once the round-trip actually hurts.</p>
+</section>
+
+<section>
+  <h2><span class="num">10</span> Order of work</h2>
+  <ol>
+    <li><strong>Phase 0</strong> — highest value, lowest risk, and it improves the build123d model whether or not the rest ships.</li>
+    <li><strong>Phase 1 + 5</strong> together — scaffolding plus the parity harness, so every subsequent part is verified the moment it is ported.</li>
+    <li><strong>Phase 2</strong> — parts in the ascending-complexity order above.</li>
+    <li><strong>Phase 3</strong> — joints.</li>
+    <li><strong>Phase 6</strong> — wire-up.</li>
+    <li><strong>Phase 4</strong> — colours, last, and droppable.</li>
+  </ol>
+  <p>Phases 0 and 1+5 determine whether this stays maintainable. Everything after them is mechanical.</p>
+</section>
+
+<footer>
+  docs/freecad-conversion-plan.md · verified against FreeCAD 1.1.1 and build123d @ b0cd74b
+</footer>
+
+</div>
