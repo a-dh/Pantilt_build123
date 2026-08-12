@@ -75,11 +75,14 @@ def export_meshes(asm, mesh_dir):
     mesh_dir.mkdir(parents=True, exist_ok=True)
     for link, part_names in LINK_PARTS.items():
         ox, oy, oz = link_frame_world(link, asm)
+        # Some parts are conditional: a tilt servo with its own rear shaft
+        # leaves out `counter_shaft_rod` entirely.
+        present = [n for n in part_names if n in asm["parts"]]
         # Express each part in the link frame (origin at the joint axis).
-        moved = [Pos(-ox, -oy, -oz) * asm["parts"][n] for n in part_names]
+        moved = [Pos(-ox, -oy, -oz) * asm["parts"][n] for n in present]
         compound = Compound(children=moved)
         export_stl(compound, str(mesh_dir / f"{link}.stl"))
-        print(f"  meshes/{link}.stl  ({len(part_names)} parts)")
+        print(f"  meshes/{link}.stl  ({len(present)} parts)")
 
 
 def _xyz_m(vec_mm):
