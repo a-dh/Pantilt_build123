@@ -22,10 +22,21 @@ construction rather than by print accuracy -- which is what CLAUDE.md's
 
 import copy
 
-from build123d import Align, Box, Cylinder, Location, RevoluteJoint, RigidJoint
+from build123d import (
+    Align,
+    Box,
+    Cone,
+    Cylinder,
+    Location,
+    RevoluteJoint,
+    RigidJoint,
+)
 from build123d.geometry import Axis, Color
 
 from pantilt_build123d.params import (
+    BEARING_GROOVE_DEPTH,
+    BEARING_GROOVE_WIDTH,
+    BEARING_LAND_WIDTH,
     BORE_CLEARANCE,
     BOOLEAN_OVERSHOOT,
     COUNTER_ROD_D,
@@ -50,6 +61,72 @@ ARM_ENVELOPE_MARGIN = 1.0
 
 #: Overshoot on the ear-slot cavity so the -Y opening cuts cleanly.
 CAVITY_OVERSHOOT = 1.0
+
+
+def gear_cover_clearance_cutter(cx, cy, z_bottom, z_top, radius, lead_in=0.0):
+    """The bore keeping servo1's gear-cover swept volume empty.
+
+    A plain cylinder, optionally finished with a 45 deg conical lead-in at the
+    top. The part prints disc-down, so this bore is cut upward from the build
+    plate and its flat ceiling is an unsupported overhang -- the largest one in
+    the part set. Tapering it at 45 deg makes it self-supporting.
+
+    ``lead_in`` is the taper height; at 45 deg it is also the radial reduction.
+    Pass 0 for the original flat ceiling.
+    """
+    cutter = Cylinder(
+        radius=radius,
+        height=z_top - z_bottom,
+        align=(Align.CENTER, Align.CENTER, Align.MIN),
+    ).move(Location((cx, cy, z_bottom)))
+
+    if lead_in > 0:
+        cone = Cone(
+            bottom_radius=radius,
+            top_radius=max(radius - lead_in, 0.0),
+            height=lead_in,
+            align=(Align.CENTER, Align.CENTER, Align.MIN),
+        ).move(Location((cx, cy, z_top)))
+        cutter = cutter + cone
+
+    return cutter
+
+
+def bearing_groove_cutter(cx, cy, z_top, r_inner, r_outer, depth, land_w, groove_w):
+    """Concentric relief grooves for a flat thrust-bearing face.
+
+    Returns a cutting solid of nested annular rings, or ``None`` if the contact
+    annulus is too narrow to fit even one groove between two lands.
+
+    The pattern deliberately starts and ends on a *land*: the outermost land
+    carries the tilting moment at the largest radius, which is what keeps X/Y
+    wobble down (CLAUDE.md: wide-diameter bearings, radial forces off the shaft).
+    Grooving right out to the rim would give away that stability for very little
+    friction benefit.
+
+    Cut this into one face only. Matching grooves on both faces would nest.
+    """
+    rings = None
+    height = depth + BOOLEAN_OVERSHOOT
+    z0 = z_top - depth
+
+    r = r_inner + land_w
+    while r + groove_w + land_w <= r_outer:
+        outer = Cylinder(
+            radius=r + groove_w,
+            height=height,
+            align=(Align.CENTER, Align.CENTER, Align.MIN),
+        ).move(Location((cx, cy, z0)))
+        inner = Cylinder(
+            radius=r,
+            height=height + 1,
+            align=(Align.CENTER, Align.CENTER, Align.MIN),
+        ).move(Location((cx, cy, z0 - 0.5)))
+        ring = outer - inner
+        rings = ring if rings is None else rings + ring
+        r += groove_w + land_w
+
+    return rings
 
 
 def build_assembly(
@@ -136,6 +213,26 @@ def build_assembly(
     )
     inner_bore = inner_bore.move(Location((shaft_center_x, 0, bearing_z - 0.5)))
     pan_static_bearing = pan_static_bearing - inner_bore - body_to_cut
+
+    # Concentric relief grooves on the rubbing face. Cut into the *static* disc
+    # only: the rotating face stays flat, and this disc's short first layer is a
+    # safer place to lose bed-contact area than the tall bracket's.
+    # The contact annulus is where both discs have material: the upper bearing's
+    # bore is the larger of the two, so it sets the inner edge.
+    if design.bearing_grooves:
+        grooves = bearing_groove_cutter(
+            shaft_center_x,
+            0,
+            z_top=bearing_z + PLATE_T,
+            r_inner=gc_clearance_r,
+            r_outer=plate_size / 2,
+            depth=BEARING_GROOVE_DEPTH,
+            land_w=BEARING_LAND_WIDTH,
+            groove_w=BEARING_GROOVE_WIDTH,
+        )
+        if grooves is not None:
+            pan_static_bearing = pan_static_bearing - grooves
+
     pan_static_bearing.color = Color("green")
 
     # Upper thrust bearing -- the rotating ring, keyed to servo1's shaft via a
@@ -196,11 +293,25 @@ def build_assembly(
         Location((shaft_center_x, arm_screw_y, buildup_bottom - 0.5))
     )
 
-    gear_cover_clearance = Cylinder(
+    # Taper height: run in from the bore radius to the horn pocket radius, so the
+    # cone blends into the pocket already above it rather than leaving a fresh
+    # flat ledge. Clamp to the material actually there -- on a large servo the
+    # 45 deg run would otherwise punch out through the top of the buildup.
+    gc_ceiling_z = gear_cover_top_z + BOOLEAN_OVERSHOOT
+    if design.gear_cover_lead_in:
+        gc_lead_in = gc_clearance_r - (pan_horn_spec.hub_outer_radius + POCKET_CLEARANCE)
+        gc_lead_in = max(0.0, min(gc_lead_in, buildup_top - gc_ceiling_z))
+    else:
+        gc_lead_in = 0.0
+
+    gear_cover_clearance = gear_cover_clearance_cutter(
+        shaft_center_x,
+        0,
+        z_bottom=buildup_bottom,
+        z_top=gc_ceiling_z,
         radius=gc_clearance_r,
-        height=gear_cover_top_z - buildup_bottom + BOOLEAN_OVERSHOOT,
-        align=(Align.CENTER, Align.CENTER, Align.MIN),
-    ).move(Location((shaft_center_x, 0, buildup_bottom)))
+        lead_in=gc_lead_in,
+    )
 
     buildup = buildup - horn_pocket - arm_screw_hole - gear_cover_clearance
     upper_bearing = upper_bearing + buildup
@@ -309,11 +420,14 @@ def build_assembly(
 
     # The bracket rotates with the upper bearing, so it needs the same
     # gear-cover clearance bore (CLAUDE.md: swept volume must stay empty).
-    gc_clearance = Cylinder(
+    gc_clearance = gear_cover_clearance_cutter(
+        shaft_center_x,
+        0,
+        z_bottom=b_min_z,
+        z_top=gc_ceiling_z,
         radius=gc_clearance_r,
-        height=gear_cover_top_z - b_min_z + BOOLEAN_OVERSHOOT,
-        align=(Align.CENTER, Align.CENTER, Align.MIN),
-    ).move(Location((shaft_center_x, 0, b_min_z)))
+        lead_in=gc_lead_in,
+    )
 
     servo2_bracket = outer - cavity - screw_hole - gc_clearance
     if rod_bore is not None:

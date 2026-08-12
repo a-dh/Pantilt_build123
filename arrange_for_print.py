@@ -13,12 +13,17 @@ Orientation policy
 ------------------
 Three things drive every choice below, in order:
 
-1. **Friction surfaces face the glass.** The pan bearing is a flat thrust
-   bearing: ``pan_static_bearing``'s top face rubs on ``upper_pan_bracket``'s
-   disc underside through the full 360 deg sweep. A face printed against the
-   build plate is far smoother than the same face printed as a top surface, so
-   *both halves of that rubbing pair are oriented plate-down*. This is the single
-   biggest print-side lever on pan friction.
+1. **Friction surfaces get the smoothest available finish.** The pan bearing is
+   a flat thrust bearing: ``pan_static_bearing``'s top face rubs on
+   ``upper_pan_bracket``'s disc underside through the full 360 deg sweep.
+
+   ``upper_pan_bracket``'s half is plate-down, which is as smooth as it gets.
+   ``pan_static_bearing``'s half now carries the concentric relief grooves, and
+   *that changes the answer for it*: printing a grooved face downward makes the
+   first few layers a set of thin concentric rings rather than a solid disc. It
+   prints groove-side up instead. One glass-smooth face against a normal top
+   surface gets most of the benefit, so this does not depend on having ironing
+   available.
 
 2. **Round holes want a vertical axis.** A bore printed with its axis along Z
    comes out round. A horizontal bore is bridged at the top and prints slightly
@@ -66,17 +71,22 @@ ORIENTATIONS = {
         "Neither face is a rubbing surface, so orientation is free.",
     ),
     "pan_static_bearing": (
-        [(Axis.X, 180)],
-        "FLIPPED. Its +Z face is the stationary half of the pan thrust bearing; "
-        "flipping puts that face on the glass for the smoothest finish. The "
-        "face that ends up on top only meets the static host plate.",
+        [],
+        "As designed, grooved rubbing face UP. This reverses the pre-groove "
+        "advice to flip it: printing a grooved face downward makes the first "
+        "few layers a set of thin concentric rings rather than a solid disc. "
+        "Face-up keeps a solid first layer, and the lands only need to be "
+        "reasonably flat because the face they rub on -- upper_pan_bracket's "
+        "disc underside -- is already glass-smooth. Iron the top if your slicer "
+        "offers it; plain top solid layers are acceptable if not.",
     ),
     "upper_pan_bracket": (
         [],
         "As designed. The disc underside is the rotating half of the thrust "
-        "bearing and is already plate-down. Bracket rises ~31 mm and is "
-        "self-supporting. COMPROMISE: the counter-shaft boss bore is horizontal "
-        "-- ream to 3 mm after printing, or use a rear-shaft tilt servo, which "
+        "bearing and is already plate-down. The gear-cover bore is tapered at "
+        "45 deg so it prints without support. Remaining support: just the "
+        "ear-slot cap. COMPROMISE: the counter-shaft boss bore is horizontal -- "
+        "ream to 3 mm after printing, or use a rear-shaft tilt servo, which "
         "removes the boss entirely.",
     ),
     "tilt_yoke": (
@@ -217,8 +227,13 @@ def main(out_dir="export/plate", idex=True):
     print("  - Ream the horizontal Ø3 bores after printing (yoke pivot, boss).")
     print("  - Set first-layer horizontal expansion / elephant-foot compensation:")
     print("    a squished first layer raises a lip on the bearing faces.")
-    print("  - Iron the top face of upper_pan_bracket's disc only if you invert")
-    print("    the policy above and print that face upward.")
+    print("  - pan_static_bearing's top lands are the bearing surface: iron them")
+    print("    if your slicer offers it, otherwise just use extra top layers.")
+    print("  - Supports on upper_pan_bracket only, and only for the ear-slot cap")
+    print("    (~130 mm2, ~25 mm up). The gear-cover bore ceiling used to be the")
+    print("    biggest support region; it is now a 45 deg cone and needs none.")
+    print("    tilt_yoke's horn pocket bridges ~9 mm and usually needs none.")
+    print("    Linear supports are fine here; this does not need tree supports.")
     print("  - Enclosed chamber suits ABS/ASA; watch heat creep with PLA.")
 
 

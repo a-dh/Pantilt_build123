@@ -48,6 +48,44 @@ BOOLEAN_OVERSHOOT = 0.1
 
 
 # ---------------------------------------------------------------------------
+# Pan thrust bearing: concentric relief grooves
+# ---------------------------------------------------------------------------
+#
+# The pan bearing is a flat thrust face -- pan_static_bearing's top rubs on
+# upper_pan_bracket's disc underside through the whole 360 deg sweep. Two smooth
+# printed faces in full contact tend to wring together, so breakaway friction is
+# high and inconsistent, and any debris has to be ploughed rather than escaping.
+#
+# Cutting concentric grooves into ONE of the two faces leaves narrow annular
+# lands. Grooving *both* faces would let them nest and interlock, so only the
+# static disc is grooved; the rotating face stays flat.
+#
+# Be honest about the mechanism: ideal Coulomb friction is area-independent, so
+# this does not scale friction down with contact area. What it does reduce is the
+# adhesive component and the wringing, which is what dominates *static* friction
+# between two smooth polymer faces -- and static friction is what a small servo
+# has to overcome to start moving. It also gives wear debris somewhere to go.
+
+BEARING_GROOVE_DEPTH = 0.6
+"""Groove depth. ~3 layers at 0.2 mm; deeper only weakens a 2.5 mm disc."""
+
+BEARING_LAND_WIDTH = 1.6
+"""Width of each contact land. Keep >= 3 extrusion widths so lands print solid.
+
+Land width here is limited by *printability*, not by contact pressure. A ~200 g
+tilted assembly over the ~1330 mm2 of remaining land is about 0.0015 MPa against
+PLA's ~50 MPa yield -- five orders of magnitude of margin, so creep and
+embossing are not a concern at this scale.
+
+Defaults give ~32% less rubbing area. Narrowing to 1.2 with a 2.4 mm groove
+takes it to ~50%; both are safe, so tune for feel.
+"""
+
+BEARING_GROOVE_WIDTH = 1.6
+"""Width of each relief groove."""
+
+
+# ---------------------------------------------------------------------------
 # Fasteners and stock — set by what you buy
 # ---------------------------------------------------------------------------
 
@@ -107,6 +145,28 @@ class DesignParams:
 
     bearing_bore_clearance: float = 1.0
     """Extra radius on the static bearing's inner bore, past the servo body."""
+
+    gear_cover_lead_in: bool = True
+    """Taper the top of the gear-cover clearance bore at 45 deg.
+
+    The bore is cut up from the part's underside and originally ended in a flat
+    ceiling -- the largest support-requiring overhang in the whole part set. A
+    45 deg taper is self-supporting, so the support disappears.
+
+    The taper height is derived, not fixed: it runs from the bore radius in to
+    the horn pocket radius, so the cone blends into the pocket already above it
+    instead of leaving a fresh flat ledge. It is clamped to the material
+    actually available above the bore.
+
+    Set False for the pre-taper geometry.
+    """
+
+    bearing_grooves: bool = True
+    """Cut concentric relief grooves into the pan thrust bearing's static face.
+
+    Set False to get the original full-face contact (and the pre-groove
+    baseline geometry).
+    """
 
     plate_size: float = None  # type: ignore[assignment]
     """Host plate / bearing disc across-flats size.

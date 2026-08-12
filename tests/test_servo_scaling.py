@@ -11,6 +11,7 @@ from build123d import Align, Cylinder, Location
 from conftest import intersect_volume, solid_volume
 
 from pantilt_build123d.pan_tilt_assembly import build_assembly
+from pantilt_build123d.params import DesignParams
 from pantilt_build123d.servo_spec import (
     MG996R,
     SG90,
@@ -37,7 +38,10 @@ SG90_JOINTS = {"pan": (5.0, 0.0, 21.5), "tilt": (20.2, -21.5, 30.0)}
 
 @pytest.fixture(scope="module")
 def baseline():
-    return build_assembly()
+    """The pre-groove geometry: the contract the parameterisation must preserve."""
+    return build_assembly(
+        design=DesignParams(bearing_grooves=False, gear_cover_lead_in=False)
+    )
 
 
 @pytest.mark.parametrize("name,expected", sorted(SG90_VOLUMES.items()))
@@ -129,3 +133,127 @@ def test_bad_horn_shaft_pairing_is_rejected():
     bad = replace(MG996R, horn=HornSpec())  # SG90 horn on an MG996R shaft
     with pytest.raises(ValueError, match="cannot receive shaft"):
         build_assembly(pan_spec=bad)
+
+
+# --- pan thrust bearing relief grooves ---------------------------------------
+
+
+def _rubbing_face_area(part, z):
+    from build123d import Axis
+
+    return sum(
+        f.area
+        for f in part.faces().filter_by(Axis.Z)
+        if abs(f.center().Z - z) < 1e-6
+    )
+
+
+RUBBING_FACE_Z = 11.5
+
+
+def test_grooves_reduce_the_rubbing_area():
+    plain = build_assembly(design=DesignParams(bearing_grooves=False))["parts"]
+    grooved = build_assembly()["parts"]
+
+    a_plain = _rubbing_face_area(plain["pan_static_bearing"], RUBBING_FACE_Z)
+    a_grooved = _rubbing_face_area(grooved["pan_static_bearing"], RUBBING_FACE_Z)
+
+    assert a_grooved < a_plain
+    reduction = (a_plain - a_grooved) / a_plain
+    assert 0.25 < reduction < 0.45, f"unexpected reduction {reduction:.1%}"
+
+
+def test_grooves_do_not_touch_the_rotating_face():
+    """Only the static disc is grooved; matching grooves would nest and bind."""
+    plain = build_assembly(design=DesignParams(bearing_grooves=False))["parts"]
+    grooved = build_assembly()["parts"]
+
+    assert solid_volume(grooved["upper_pan_bracket"]) == pytest.approx(
+        solid_volume(plain["upper_pan_bracket"]), abs=1e-6
+    )
+
+
+def test_outermost_land_reaches_the_rim():
+    """The outer land carries the tilting moment at max radius (anti-wobble)."""
+    grooved = build_assembly()["parts"]["pan_static_bearing"]
+    plain = build_assembly(design=DesignParams(bearing_grooves=False))["parts"][
+        "pan_static_bearing"
+    ]
+    assert grooved.bounding_box().size.X == pytest.approx(
+        plain.bounding_box().size.X, abs=1e-6
+    )
+
+
+def test_grooves_survive_a_servo_size_change():
+    parts = build_assembly(pan_spec=MG996R, tilt_spec=SG90)["parts"]
+    assert solid_volume(parts["pan_static_bearing"]) > 0
+
+
+# --- gear-cover bore conical lead-in ------------------------------------------
+
+# A downward face needs support when it is shallower than 45 deg from
+# horizontal, i.e. normal.Z < -cos(45) = -0.707. Use -0.75 so a true 45 deg
+# face counts as self-supporting.
+NEEDS_SUPPORT_NZ = -0.75
+
+
+def _support_area(part):
+    """Area of downward faces too shallow to print unsupported."""
+    z0 = part.bounding_box().min.Z
+    total = 0.0
+    for f in part.faces():
+        try:
+            n = f.normal_at(f.center())
+        except Exception:
+            continue
+        if n.Z < NEEDS_SUPPORT_NZ and f.center().Z > z0 + 0.05:
+            total += f.area
+    return total
+
+
+def test_lead_in_removes_the_flat_bore_ceiling():
+    """The gear-cover bore ceiling was the largest support region in the set."""
+    flat = build_assembly(design=DesignParams(gear_cover_lead_in=False))["parts"]
+    tapered = build_assembly()["parts"]
+
+    before = _support_area(flat["upper_pan_bracket"])
+    after = _support_area(tapered["upper_pan_bracket"])
+
+    assert after < before
+    assert (before - after) / before > 0.5, "expected the bore ceiling to dominate"
+
+
+def test_lead_in_face_is_self_supporting():
+    """The replacement surface must be at 45 deg, not merely less flat."""
+    import math
+
+    part = build_assembly()["parts"]["upper_pan_bracket"]
+    z0 = part.bounding_box().min.Z
+    angles = []
+    for f in part.faces():
+        try:
+            n = f.normal_at(f.center())
+        except Exception:
+            continue
+        if -0.99 < n.Z < -0.05 and f.center().Z > z0 + 0.05 and f.area > 10:
+            angles.append(math.degrees(math.asin(min(1.0, abs(n.Z)))))
+
+    assert angles, "no sloped face found -- the lead-in did not get cut"
+    assert all(a == pytest.approx(45.0, abs=0.5) for a in angles), angles
+
+
+def test_lead_in_does_not_breach_the_buildup_top():
+    """The 45 deg run is clamped to the material above the bore.
+
+    Unclamped, a large servo's taper would punch out through the top of the
+    buildup block.
+    """
+    for pan in (SG90, MG996R):
+        tapered = build_assembly(pan_spec=pan)["parts"]["upper_pan_bracket"]
+        flat = build_assembly(
+            pan_spec=pan, design=DesignParams(gear_cover_lead_in=False)
+        )["parts"]["upper_pan_bracket"]
+        assert tapered.bounding_box().max.Z == pytest.approx(
+            flat.bounding_box().max.Z, abs=1e-6
+        )
+        assert solid_volume(tapered) > 0
