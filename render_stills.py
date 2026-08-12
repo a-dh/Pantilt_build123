@@ -155,42 +155,54 @@ def _text(ren, txt, x, y, size=22, bold=False, colour=(0.09, 0.13, 0.16)):
     ren.AddActor2D(a)
 
 
-def three_view(specs, out_png, size=(1500, 1450), gap=18.0):
-    """Orthographic TOP / FRONT / SIDE of several servos, all at one scale.
+def subject(entries, label):
+    """Bundle renderable entries into one movable subject with its extents."""
+    allv = np.concatenate([e["verts"] for e in entries])
+    return {
+        "label": label,
+        "entries": entries,
+        "lo": allv.min(axis=0),
+        "hi": allv.max(axis=0),
+    }
+
+
+def servo_subject(spec):
+    """A single servo, rendered in neutral grey rather than assembly colours."""
+    servo = SG9Servo(spec=spec)
+    vlist, tris = servo.tessellate(TESS_TOL)
+    polylines = edge_polylines(servo)
+    entry = {
+        "verts": np.array([(v.X, v.Y, v.Z) for v in vlist]),
+        "faces": np.array(tris),
+        "rgb": (0.72, 0.76, 0.80),
+        "everts": np.concatenate(polylines) if polylines else None,
+        "esizes": [len(pl) for pl in polylines],
+    }
+    label = (
+        f"{spec.name}   {spec.body_length:g} x {spec.body_width:g} "
+        f"x {spec.body_height:g} mm"
+    )
+    return subject([entry], label)
+
+
+def three_view(subjects, out_png, size=(1500, 1450), gap=18.0):
+    """Orthographic TOP / FRONT / SIDE of several subjects, all at one scale.
 
     Every panel shares a single parallel scale, so sizes are directly
-    comparable both between the servos and between the views.
+    comparable both between the subjects and between the views.
     """
     import vtk
 
     vtk.vtkMapper.SetResolveCoincidentTopologyToPolygonOffset()
 
-    models = []
-    for spec in specs:
-        servo = SG9Servo(spec=spec)
-        vlist, tris = servo.tessellate(TESS_TOL)
-        verts = np.array([(v.X, v.Y, v.Z) for v in vlist])
-        polylines = edge_polylines(servo)
-        models.append(
-            {
-                "spec": spec,
-                "verts": verts,
-                "faces": np.array(tris),
-                "everts": np.concatenate(polylines) if polylines else None,
-                "esizes": [len(pl) for pl in polylines],
-                "lo": verts.min(axis=0),
-                "hi": verts.max(axis=0),
-            }
-        )
-
     def laid_out(axis):
-        """Offsets that lay the models out along `axis`, centred on 0."""
-        widths = [m["hi"][axis] - m["lo"][axis] for m in models]
-        total = sum(widths) + gap * (len(models) - 1)
+        """Offsets that lay the subjects out along `axis`, centred on 0."""
+        widths = [s["hi"][axis] - s["lo"][axis] for s in subjects]
+        total = sum(widths) + gap * (len(subjects) - 1)
         offs, cursor = [], -total / 2
-        for m, w in zip(models, widths):
+        for s, w in zip(subjects, widths):
             o = np.zeros(3)
-            o[axis] = cursor - m["lo"][axis]
+            o[axis] = cursor - s["lo"][axis]
             offs.append(o)
             cursor += w + gap
         return offs
@@ -199,16 +211,16 @@ def three_view(specs, out_png, size=(1500, 1450), gap=18.0):
     scale = 0.0
     for _, d, up, axis in THREE_VIEWS:
         offs = laid_out(axis)
-        lo = np.min([m["lo"] + o for m, o in zip(models, offs)], axis=0)
-        hi = np.max([m["hi"] + o for m, o in zip(models, offs)], axis=0)
-        d = np.array(d, dtype=float)
-        up = np.array(up, dtype=float)
-        right = np.cross(up, d)
+        lo = np.min([s["lo"] + o for s, o in zip(subjects, offs)], axis=0)
+        hi = np.max([s["hi"] + o for s, o in zip(subjects, offs)], axis=0)
+        right = np.cross(np.array(up, dtype=float), np.array(d, dtype=float))
         span = hi - lo
-        half_w = abs(np.dot(span, right)) / 2
-        half_h = abs(np.dot(span, up)) / 2
-        aspect = (size[0]) / (size[1] / len(THREE_VIEWS))
-        scale = max(scale, half_h * 1.35, half_w * 1.35 / aspect)
+        aspect = size[0] / (size[1] / len(THREE_VIEWS))
+        scale = max(
+            scale,
+            abs(np.dot(span, np.array(up, dtype=float))) / 2 * 1.35,
+            abs(np.dot(span, right)) / 2 * 1.35 / aspect,
+        )
 
     rw = vtk.vtkRenderWindow()
     rw.SetOffScreenRendering(1)
@@ -223,52 +235,46 @@ def three_view(specs, out_png, size=(1500, 1450), gap=18.0):
         rw.AddRenderer(ren)
 
         offs = laid_out(axis)
-        for m, o in zip(models, offs):
-            sm = vtk.vtkPolyDataMapper()
-            sm.SetInputData(_surface_polydata(m["verts"] + o, m["faces"]))
-            sa = vtk.vtkActor()
-            sa.SetMapper(sm)
-            pr = sa.GetProperty()
-            pr.SetColor(0.72, 0.76, 0.80)
-            pr.SetAmbient(0.45)
-            pr.SetDiffuse(0.55)
-            pr.SetSpecular(0.0)
-            ren.AddActor(sa)
+        for subj, o in zip(subjects, offs):
+            for e in subj["entries"]:
+                sm = vtk.vtkPolyDataMapper()
+                sm.SetInputData(_surface_polydata(e["verts"] + o, e["faces"]))
+                sa = vtk.vtkActor()
+                sa.SetMapper(sm)
+                pr = sa.GetProperty()
+                pr.SetColor(*e["rgb"])
+                pr.SetAmbient(0.45)
+                pr.SetDiffuse(0.55)
+                pr.SetSpecular(0.0)
+                ren.AddActor(sa)
 
-            if m["everts"] is not None:
-                em = vtk.vtkPolyDataMapper()
-                em.SetInputData(_edge_polydata(m["everts"] + o, m["esizes"]))
-                em.SetRelativeCoincidentTopologyLineOffsetParameters(-1.0, -1.0)
-                ea = vtk.vtkActor()
-                ea.SetMapper(em)
-                ep = ea.GetProperty()
-                ep.SetColor(0, 0, 0)
-                ep.SetLineWidth(1.0)
-                ep.SetLighting(False)
-                ren.AddActor(ea)
+                if e["everts"] is not None:
+                    em = vtk.vtkPolyDataMapper()
+                    em.SetInputData(_edge_polydata(e["everts"] + o, e["esizes"]))
+                    em.SetRelativeCoincidentTopologyLineOffsetParameters(-1.0, -1.0)
+                    ea = vtk.vtkActor()
+                    ea.SetMapper(em)
+                    ep = ea.GetProperty()
+                    ep.SetColor(0, 0, 0)
+                    ep.SetLineWidth(1.0)
+                    ep.SetLighting(False)
+                    ren.AddActor(ea)
 
-        lo = np.min([m["lo"] + o for m, o in zip(models, offs)], axis=0)
-        hi = np.max([m["hi"] + o for m, o in zip(models, offs)], axis=0)
+        lo = np.min([s["lo"] + o for s, o in zip(subjects, offs)], axis=0)
+        hi = np.max([s["hi"] + o for s, o in zip(subjects, offs)], axis=0)
         centre = (lo + hi) / 2
         cam = ren.GetActiveCamera()
         cam.SetParallelProjection(True)
         cam.SetFocalPoint(*centre)
-        cam.SetPosition(*(centre + np.array(d, dtype=float) * 400.0))
+        cam.SetPosition(*(centre + np.array(d, dtype=float) * 600.0))
         cam.SetViewUp(*up)
         cam.SetParallelScale(scale)
         ren.ResetCameraClippingRange()
 
         _text(ren, label, 0.018, 0.86, size=26, bold=True)
         if i == 0:
-            for m, o in zip(models, offs):
-                sp = m["spec"]
-                _text(
-                    ren,
-                    f'{sp.name}   {sp.body_length:g} x {sp.body_width:g} x {sp.body_height:g} mm',
-                    0.018,
-                    0.78 - 0.07 * models.index(m),
-                    size=17,
-                )
+            for k, subj in enumerate(subjects):
+                _text(ren, subj["label"], 0.018, 0.78 - 0.07 * k, size=17)
 
     rw.Render()
     w2i = vtk.vtkWindowToImageFilter()
@@ -315,7 +321,27 @@ def main(out_dir="docs/media"):
         counter_shaft_specs(),
         key=lambda s: s.body_length * s.body_width * s.body_height,
     )
-    written.append(three_view([SG90, biggest], out / "view_servo_three_view.png"))
+    written.append(
+        three_view(
+            [servo_subject(SG90), servo_subject(biggest)],
+            out / "view_servo_three_view.png",
+        )
+    )
+
+    # 4. The same two servos, but as complete assemblies. The catalogue's
+    #    rear_shaft_length is a short estimate, so override it as elsewhere.
+    big = replace(biggest, rear_shaft_length=8.0)
+    big_parts = build_assembly(pan_spec=big, tilt_spec=big)["parts"]
+    written.append(
+        three_view(
+            [
+                subject(scene_from(sg90), f"{SG90.name} on both axes"),
+                subject(scene_from(big_parts), f"{biggest.name} on both axes"),
+            ],
+            out / "view_assembly_three_view.png",
+            size=(1500, 1700),
+        )
+    )
 
     # 5. Counter-shaft comparison, both from the +Y side -- the side the
     #    counter-shaft is actually on. The drive horn is on -Y, so the default
