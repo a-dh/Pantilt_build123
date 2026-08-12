@@ -11,6 +11,7 @@ Run:  venv/bin/python render_stills.py [output_dir]     # default: ./docs/media
 
 import math
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -188,7 +189,13 @@ def main(out_dir="docs/media"):
         "counter_shaft_rod",
         "upper_pan_bracket",
     }
-    for tag, tilt in (("rod", SG90), ("rear_shaft", STS3032_C036)):
+    # The catalogue's rear_shaft_length values are unverified estimates and are
+    # shorter than the geometry requires (the shaft has to cross the bracket
+    # wall before reaching the counter plate), so build_assembly rejects them.
+    # Override explicitly here rather than letting the render die halfway --
+    # which it silently did, leaving two views stale in a commit.
+    rear = replace(STS3032_C036, rear_shaft_length=8.0)
+    for tag, tilt in (("rod", SG90), ("rear_shaft", rear)):
         parts = build_assembly(pan_spec=SG90, tilt_spec=tilt)["parts"]
         written.append(
             render(
