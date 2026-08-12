@@ -21,7 +21,13 @@ from render_video import _edge_polydata, _surface_polydata, edge_polylines
 
 from pantilt_build123d.pan_tilt_assembly import build_assembly
 from pantilt_build123d.params import DesignParams
-from pantilt_build123d.servo_spec import MG996R, SG90, STS3032_C036
+from pantilt_build123d.servo_spec import (
+    MG996R,
+    SG90,
+    STS3032_C036,
+    counter_shaft_specs,
+)
+from pantilt_build123d.sg9_servo import SG9Servo
 
 TESS_TOL = 0.15  # finer than the video: stills show the grooves close up
 SIZE = (1400, 1050)
@@ -124,6 +130,158 @@ def render(entries, out_png, elev=22, azim=-60, zoom=0.52, alpha=1.0, bg=(1, 1, 
     return out_png
 
 
+# Orthographic three-view: camera direction (from focal point toward camera),
+# view-up, and the world axis the subjects are spread along so they sit side by
+# side on screen rather than behind one another.
+THREE_VIEWS = (
+    ("TOP", (0, 0, 1), (0, 1, 0), 0),
+    ("FRONT", (0, -1, 0), (0, 0, 1), 0),
+    ("SIDE", (1, 0, 0), (0, 0, 1), 1),
+)
+
+
+def _text(ren, txt, x, y, size=22, bold=False, colour=(0.09, 0.13, 0.16)):
+    import vtk
+
+    a = vtk.vtkTextActor()
+    a.SetInput(txt)
+    pr = a.GetTextProperty()
+    pr.SetFontSize(size)
+    pr.SetColor(*colour)
+    pr.SetBold(bold)
+    pr.SetFontFamilyToArial()
+    a.GetPositionCoordinate().SetCoordinateSystemToNormalizedViewport()
+    a.SetPosition(x, y)
+    ren.AddActor2D(a)
+
+
+def three_view(specs, out_png, size=(1500, 1450), gap=18.0):
+    """Orthographic TOP / FRONT / SIDE of several servos, all at one scale.
+
+    Every panel shares a single parallel scale, so sizes are directly
+    comparable both between the servos and between the views.
+    """
+    import vtk
+
+    vtk.vtkMapper.SetResolveCoincidentTopologyToPolygonOffset()
+
+    models = []
+    for spec in specs:
+        servo = SG9Servo(spec=spec)
+        vlist, tris = servo.tessellate(TESS_TOL)
+        verts = np.array([(v.X, v.Y, v.Z) for v in vlist])
+        polylines = edge_polylines(servo)
+        models.append(
+            {
+                "spec": spec,
+                "verts": verts,
+                "faces": np.array(tris),
+                "everts": np.concatenate(polylines) if polylines else None,
+                "esizes": [len(pl) for pl in polylines],
+                "lo": verts.min(axis=0),
+                "hi": verts.max(axis=0),
+            }
+        )
+
+    def laid_out(axis):
+        """Offsets that lay the models out along `axis`, centred on 0."""
+        widths = [m["hi"][axis] - m["lo"][axis] for m in models]
+        total = sum(widths) + gap * (len(models) - 1)
+        offs, cursor = [], -total / 2
+        for m, w in zip(models, widths):
+            o = np.zeros(3)
+            o[axis] = cursor - m["lo"][axis]
+            offs.append(o)
+            cursor += w + gap
+        return offs
+
+    # One scale for every panel: whichever view needs the most room sets it.
+    scale = 0.0
+    for _, d, up, axis in THREE_VIEWS:
+        offs = laid_out(axis)
+        lo = np.min([m["lo"] + o for m, o in zip(models, offs)], axis=0)
+        hi = np.max([m["hi"] + o for m, o in zip(models, offs)], axis=0)
+        d = np.array(d, dtype=float)
+        up = np.array(up, dtype=float)
+        right = np.cross(up, d)
+        span = hi - lo
+        half_w = abs(np.dot(span, right)) / 2
+        half_h = abs(np.dot(span, up)) / 2
+        aspect = (size[0]) / (size[1] / len(THREE_VIEWS))
+        scale = max(scale, half_h * 1.35, half_w * 1.35 / aspect)
+
+    rw = vtk.vtkRenderWindow()
+    rw.SetOffScreenRendering(1)
+    rw.SetSize(*size)
+    rw.SetMultiSamples(8)
+
+    n = len(THREE_VIEWS)
+    for i, (label, d, up, axis) in enumerate(THREE_VIEWS):
+        ren = vtk.vtkRenderer()
+        ren.SetBackground(1, 1, 1)
+        ren.SetViewport(0.0, 1 - (i + 1) / n, 1.0, 1 - i / n)
+        rw.AddRenderer(ren)
+
+        offs = laid_out(axis)
+        for m, o in zip(models, offs):
+            sm = vtk.vtkPolyDataMapper()
+            sm.SetInputData(_surface_polydata(m["verts"] + o, m["faces"]))
+            sa = vtk.vtkActor()
+            sa.SetMapper(sm)
+            pr = sa.GetProperty()
+            pr.SetColor(0.72, 0.76, 0.80)
+            pr.SetAmbient(0.45)
+            pr.SetDiffuse(0.55)
+            pr.SetSpecular(0.0)
+            ren.AddActor(sa)
+
+            if m["everts"] is not None:
+                em = vtk.vtkPolyDataMapper()
+                em.SetInputData(_edge_polydata(m["everts"] + o, m["esizes"]))
+                em.SetRelativeCoincidentTopologyLineOffsetParameters(-1.0, -1.0)
+                ea = vtk.vtkActor()
+                ea.SetMapper(em)
+                ep = ea.GetProperty()
+                ep.SetColor(0, 0, 0)
+                ep.SetLineWidth(1.0)
+                ep.SetLighting(False)
+                ren.AddActor(ea)
+
+        lo = np.min([m["lo"] + o for m, o in zip(models, offs)], axis=0)
+        hi = np.max([m["hi"] + o for m, o in zip(models, offs)], axis=0)
+        centre = (lo + hi) / 2
+        cam = ren.GetActiveCamera()
+        cam.SetParallelProjection(True)
+        cam.SetFocalPoint(*centre)
+        cam.SetPosition(*(centre + np.array(d, dtype=float) * 400.0))
+        cam.SetViewUp(*up)
+        cam.SetParallelScale(scale)
+        ren.ResetCameraClippingRange()
+
+        _text(ren, label, 0.018, 0.86, size=26, bold=True)
+        if i == 0:
+            for m, o in zip(models, offs):
+                sp = m["spec"]
+                _text(
+                    ren,
+                    f'{sp.name}   {sp.body_length:g} x {sp.body_width:g} x {sp.body_height:g} mm',
+                    0.018,
+                    0.78 - 0.07 * models.index(m),
+                    size=17,
+                )
+
+    rw.Render()
+    w2i = vtk.vtkWindowToImageFilter()
+    w2i.SetInput(rw)
+    w2i.ReadFrontBufferOff()
+    w2i.Update()
+    writer = vtk.vtkPNGWriter()
+    writer.SetFileName(str(out_png))
+    writer.SetInputConnection(w2i.GetOutputPort())
+    writer.Write()
+    return out_png
+
+
 VIEWS = {}
 
 
@@ -150,29 +308,14 @@ def main(out_dir="docs/media"):
         )
     )
 
-    # 3. Conical bore lead-in -- look UP at the bracket's underside, which is
-    #    the face that meets the build plate.
-    written.append(
-        render(
-            scene_from(sg90, only={"upper_pan_bracket"}),
-            out / "view_lead_in.png",
-            elev=-38,
-            azim=-60,
-            zoom=0.46,
-        )
+    # 3. Orthographic three-view of the SG90 against the largest servo that
+    #    supplies its own counter-shaft, both at one scale. Picked from the
+    #    catalogue rather than named, so it follows the catalogue.
+    biggest = max(
+        counter_shaft_specs(),
+        key=lambda s: s.body_length * s.body_width * s.body_height,
     )
-
-    # 4. Same bracket with the taper switched off, for comparison.
-    flat = build_assembly(design=DesignParams(gear_cover_lead_in=False))["parts"]
-    written.append(
-        render(
-            scene_from(flat, only={"upper_pan_bracket"}),
-            out / "view_lead_in_before.png",
-            elev=-38,
-            azim=-60,
-            zoom=0.46,
-        )
-    )
+    written.append(three_view([SG90, biggest], out / "view_servo_three_view.png"))
 
     # 5. Counter-shaft comparison, both from the +Y side -- the side the
     #    counter-shaft is actually on. The drive horn is on -Y, so the default
