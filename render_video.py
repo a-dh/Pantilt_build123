@@ -86,7 +86,11 @@ def edge_polylines(part):
         disc = GCPnts_QuasiUniformDeflection(adaptor, EDGE_DEFLECTION)
         if not disc.IsDone() or disc.NbPoints() < 2:
             continue
-        pts = [adaptor.Value(j) for j in range(1, disc.NbPoints() + 1)]
+        # Sample at the discretizer's parameters, NOT at the point indices.
+        # adaptor.Value(j) evaluates the curve at parameter j, so on a circle
+        # (parameter range 0..2*pi) indices 1..N walked several laps and drew a
+        # star instead of a circle.
+        pts = [adaptor.Value(disc.Parameter(j)) for j in range(1, disc.NbPoints() + 1)]
         polylines.append(np.array([(p.X(), p.Y(), p.Z()) for p in pts]))
     return polylines
 
